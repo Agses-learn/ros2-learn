@@ -531,6 +531,16 @@ std::bind(
 )
 也可以用lambda表达式替换它
 
+## 4.8 声明参数 declare_parameter
+declare_parameter(
+  "queue_size",                  #参数名
+  10                             #值
+)
+
+## 4.9 callgroup函数 create_callback_group
+create_callback_group(
+  rclcpp::CallbackGroupType::MutuallyExclusive         # MutuallyExclusive：互斥回调组  还有Reentrant：可重入回调组
+)
 
 # 5. 相关概念
 ## 5.1 QoS（Quality of Service）
@@ -605,6 +615,17 @@ MutuallyExclusive（互斥回调组）：同一个组内的回调不能同时执
 Reentrant（可重入回调组）：允许同一个组内的不同回调并发执行，也可能允许同一个回调的多个实例重叠执行，因此需要保证线程安全。
 
 Executor 决定有多少线程可以调度回调，Callback Group 决定哪些回调允许并发执行。
+
+显式使用SingleExecutor：
+auto node =
+    std::make_shared<BlockingNode>();
+
+rclcpp::executors::
+    SingleThreadedExecutor executor;
+
+executor.add_node(node);
+
+executor.spin();
 
 ## 5.5 CMakeLists.txt
 作用：定义源代码如何编译、链接和安装
@@ -692,6 +713,35 @@ std::unique_ptr
 std::lock_guard
 std::fstream
 本质上都体现了RAII
+
+## 5.8 C++单元测试框架 gtest
+GoogleTest（简称 gtest） 是 C++ 最主流的单元测试框架之一，在现代 C++ 工程和 ROS 2（尤其是 ament_cmake C++ 功能包） 中非常常见。
+1. 测试套件与测试用例（TEST(TestSuiteName, TestName)）
+  TEST(SuiteName, CaseName) 定义一个独立的测试用例。同一 SuiteName 下的用例属于同一组测试套件，方便统一筛选运行。
+2. 断言宏：EXPECT_* vs ASSERT_*
+  EXPECT_*（非致命断言）：断言失败时记录错误并打印信息，但当前测试用例会继续往下执行，适合一次测多个字段或状态。常见：EXPECT_EQ、EXPECT_NE、EXPECT_TRUE、EXPECT_FALSE、EXPECT_NEAR（浮点数误差比较）。
+  ASSERT_*（致命断言）：断言失败时立即终止当前测试用例（后续代码不再执行）。常见用法是前置条件检查，比如指针判空 ASSERT_NE(ptr, nullptr)——如果指针为空，继续往下访问就会段错误崩溃。
+3. 测试夹具（TEST_F(FixtureClassName, TestName)）
+  当多个测试用例都需要同一套初始化环境（比如创建好某个控制器对象、初始化参数、构造初始状态）时，可以定义一个继承自 ::testing::Test 的类，把公共初始化放进 SetUp()，清理放进 TearDown()（配合 RAII 往往析构就能自动清理）。使用 TEST_F(FixtureClassName, CaseName) 时，每个测试用例都会拿到一份全新的夹具实例，保证用例之间互不污染。
+#include <gtest/gtest.h>
+
+ros2中提供了ament_cmake_gtest，package.xml中添加：
+<test_depend>ament_cmake_gtest</test_depend>
+CMakeLists.txt中：
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+
+  ament_add_gtest(
+    test_command_gate
+    test/test_command_gate.cpp
+  )
+
+  target_include_directories(
+    test_command_gate
+    PRIVATE
+      include
+  )
+endif()
 
 # 6. Something
 ## 6.1 项目介绍
@@ -869,7 +919,34 @@ colcon build 后，它会经历以下步骤：
 1. 发现阶段：遍历 src/ 下的所有文件夹，寻找含有 package.xml 的目录。
 2. 分类阶段：读取每个 package.xml 里的 build_type，将它们归类为 C++ 包、Python 包或其他类型。
 3. 依赖排序：根据 package.xml 中声明的 <depend> 依赖关系，自动计算出正确的编译顺序（被依赖的包先编译）。
-4. 执行构建：依次对每个包调用对应的构建系统（读取 CMakeLists.txt 或 setup.py）完成构建。
+4. 执行构建：在 build/<包名>/ 下调用对应构建系统（如 CMake + make/ninja，或 Python 构建工具）编译目标。
+5. 执行安装：把产物安装到 install/<包名>/，生成 setup.bash 等环境脚本，并输出日志到 log/
+
+colcon
+  ↓
+扫描 src/
+  ↓
+读取 package.xml
+  ↓
+识别 curious_cpp_lab 是 ament_cmake 包
+  ↓
+调用 CMake
+  ↓
+读取 CMakeLists.txt
+  ↓
+find_package(...)
+  ↓
+add_executable(...)
+  ↓
+ament_target_dependencies(...)
+  ↓
+编译 .cpp → .o
+  ↓
+链接 executable
+  ↓
+install(...)
+  ↓
+生成 install/curious_cpp_lab/...
 
 ## 6.12 build_depend、exec_depend 和 depend
 <build_depend>	            构建依赖	                     编译时需要
@@ -883,6 +960,7 @@ colcon build 后，它会经历以下步骤：
 auto robot1 = std::make_unique<Robot>();
 auto robot2 = std::move(robot1);
 robot2.reset()   释放指针
+
 ## 7.2 Mutex锁
 举例子：
 std::mutex serial_mutex_;
@@ -892,19 +970,24 @@ std::lock_guard<std::mutex>   作用：管理一个互斥锁的生命周期（�
 当代码执行到这行时，lock 对象被创建，它会立即自动调用 serial_mutex_.lock()，把锁给锁上。如果此时锁被别的线程占着，当前线程就会在这里阻塞等待，直到拿到锁。
 当代码运行离开当前的作用域（比如函数执行结束，或者遇到了大括号 }），lock 对象生命周期结束并被销毁，它会自动调用 serial_mutex_.unlock() 把锁释放。
 lock_guard：无论函数是正常结束，还是中途报错抛出异常，只要离开作用域，栈上的 lock 对象被销毁时一定会自动解锁。
+
 ## 7.3 explicit关键字
 它的核心作用是：禁止隐式类型转换。默认情况下，如果一个类的构造函数只接受一个参数（或者多个参数但其他参数都有默认值），C++ 编译器会允许“隐式转换”。
 也就是说，你可以把一个基本数据类型直接赋值给一个对象，编译器会“好心”地悄悄帮你把这个基本类型用构造函数包装成一个临时对象。
 C++ 规范（如 Google C++ Style Guide）明确规定：所有单参数构造函数都必须是显式的（即加上 explicit）
+
 ## 7.4 库
 #include <memory>                智能指针需要用到 share_ptr unique_ptr
 #include <functional>            std::bind需要用到
-#include <chrono>                定时器需要用到
-搭配using namespace std::chrono_literals;使用，可以在函数中直接写1s 500ms
+#include <chrono>                定时器需要用到 搭配using namespace std::chrono_literals;使用，可以在函数中直接写1s 500ms
+#include <iomanip>               iostream的辅助头文件，用来控制 std::cin、std::cout 及文件流等 I/O 流的格式化显示行为（例如 std::hex 输出切换成十六进制输出，接在std::cout <<后）
+#include <cassert>               是 C/C++ 提供的断言宏，assert(value ++ 10);如果条件成立，程序继续运行；如果不成立，程序会输出断言失败信息，并异常终止
+
 ## 7.5 数组
 std::array<int, 3> data{1, 2, 3}               固定长度，编译时已确定
 std::vector<int> data{1, 2, 3, 4}              动态数组
 vector.push_back(5);                           填加数据
+
 ## 7.6 lambda表达式
 本质上是一种“匿名函数”——你可以在需要传函数的地方，就地写出一段简短逻辑，而不用专门去外面定义一个具名函数或写一个繁琐的仿函数类。
 写法：
@@ -927,6 +1010,7 @@ vector.push_back(5);                           填加数据
 [&]	                          按引用捕获当前作用域中用到的所有外部变量
 [this]	                      捕获当前类的 this 指针，从而在成员函数里访问成员变量和成员函数
 [=, &x] / [&, x]	          混合捕获：默认按值/按引用，但对个别变量指定相反方式
+
 ## 7.7 std::function
 可以保存“可调用对象”。它可以把普通函数、Lambda 表达式、std::bind 绑定结果、仿函数（重载了 operator() 的类对象）甚至成员函数指针包装成同一种类型，方便存进变量、放进容器、作为参数传给别人，或者延迟到以后再调用
 模板语法：
@@ -964,4 +1048,35 @@ mkdir build
 cd build
 cmake ..               # 读取上一级目录的 CMakeLists.txt，然后在当前 build 目录生成构建系统（Makefile）
 cmake --build .        # 让 CMake 调用底层的构建工具（如 make 或 ninja），对“当前所在目录（.）”里的已配置项目执行实际编译（即执行Makefile）。
+
+## 7.9 vector
+frame.push_back(x);   // 末尾追加
+frame.size();         // 当前元素个数
+frame.back();         // 最后一个元素
+frame[i];             // 访问第 i 个元素
+frame.clear();        // 清空
+frame.empty();        // 是否为空
+frame.data();         // 取得 vector 内部连续数组的首地址
+frame.pop_back();     // 删除最后一个元素
+
+frame.insert(         // 插入多个元素
+  frame.end(),        // 插入位置
+  data.begin(),       // 数据起点
+  data.end()          // 数据终点
+);
+
+frame.erase(          // 删除指定范围的数据
+  frame.begin(),      // 数据开头
+  frame.begin() + 2   // 数据结尾，不包含下标2
+);
+
+常用构造方式：
+1. 默认构造	            std::vector<uint8_t> buf;	                                空容器，后续通过 push_back、insert 动态追加	大小为 0，不分配元素空间
+2. 指定大小(默认填充)	   std::vector<int> v(10);	                                 预分配 10 个元素并初始化为默认值（如 0）	数值类型默认初始化为 0
+3. 指定大小 + 指定初值	 std::vector<uint8_t> frame(8, 0x00);	                     固定长度缓冲区、全 0 或全某值填充	第 1 个参数是数量，第 2 个是元素值
+4. 列表初始化(花括号)	   std::vector<uint8_t> hdr{0xA5, 0x5A};	                   测试造假数据、固定字节序列、常量列表	C++11 起支持，直接列出元素值
+5. 拷贝构造	            std::vector<uint8_t> copy_buf(buf);	                      需要一份完全相同的独立副本	深拷贝，修改副本不影响原容器
+6. 移动构造	            std::vector<uint8_t> moved(std::move(buf));	              转移容器所有权，避免大数组拷贝	转移后原 buf 变为空（处于有效但未指定大小的状态）
+7. 迭代器/区间构造	     std::vector<uint8_t> sub(buf.begin(), buf.begin() + 4);   截取现有容器的一段，或从数组/其他容器拷贝区间	区间左闭右开 [first, last)
+
 
