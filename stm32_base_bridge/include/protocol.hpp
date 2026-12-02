@@ -1,6 +1,8 @@
 #ifndef PROTOCOL_HPP
 #define PROTOCOL_HPP
 
+#include <array>
+
 struct Sample
 {
 public:
@@ -24,7 +26,6 @@ public:
 
 std::vector<uint8_t> encode_command(uint16_t sequence, double linear_x, double angular_z);
 Sample decode_telemetry(const std::vector<uint8_t> &frame);
-std::vector<uint8_t> fixture_frame();
 
 uint16_t read_u16_le(const uint8_t* data);
 uint32_t read_u32_le(const uint8_t* data);
