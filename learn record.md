@@ -648,7 +648,7 @@ executor.spin();
 
 ## 5.5 CMakeLists.txt
 作用：定义源代码如何编译、链接和安装
-主要格式：
+### 5.5.1 主要格式
 1. 查找依赖
 find_package(ament_cmake REQUIRED)                   查找构建所需的依赖包
 find_package(rclcpp REQUIRED)
@@ -685,7 +685,7 @@ target_link_libraries(bridge_node                    配置链接库
 add_library(command_gate                             创建库目标
     src/command_gate.cpp
 )
-
+### 5.5.2 问题
 问题：假如说我在 功能包A 中创建了一个新的command库，我在另一个 功能包B 中想要用这个库，即跨功能包复用库，该怎么做？
 首先，在功能包A的CMakeLists中：
 1. 创建库：
@@ -721,6 +721,24 @@ find_package([功能包] REQUIRED)
 ament_target_dependencies(test_node
   stm32_base_bridge
 )
+
+### 5.5.3 CTest
+enable_testing()                    开启当前目录及其子目录的测试功能，只有调用了它，后续的 add_test() 才会生效
+
+add_test(
+    NAME telemetry_parser_test      给这条测试用例起的名字
+    COMMAND test_parser             执行这条测试时实际运行的命令
+)
+
+使用方法：
+ctest --test-dir build
+
+常用参数：
+--test-dir build	                指定测试所在的构建目录
+--output-on-failure	              测试失败时显示程序输出
+-V	                              显示详细测试过程
+-N	                              仅列出已注册的测试，不执行
+-R	                              按名称匹配并运行指定测试
 
 ## 5.6 package.xml
 作用：声明功能包级的依赖，CMakeLists.txt是配置具体编译目标，这两者需要配合
