@@ -542,6 +542,25 @@ create_callback_group(
   rclcpp::CallbackGroupType::MutuallyExclusive         # MutuallyExclusive：互斥回调组  还有Reentrant：可重入回调组
 )
 
+## 4.10 open
+需要include<fcntl.h>
+int open(
+  "/dev/stm32_motor",                             # 设备路径
+  O_RDWR | O_NOCTTY | O_NONBLOCK                  # 打开方式 可以按位或 |
+);
+常见打开标志：
+O_RDONLY	                          只读
+O_WRONLY	                          只写
+O_RDWR	                            读写
+O_NOCTTY	                          避免串口成为进程的控制终端
+O_NONBLOCK	                        使用非阻塞方式打开，并影响后续 I/O 行为
+
+## 4.11 close
+需要include <unistd.h>
+int close(
+  int fd                            设备描述符
+);
+
 # 5. 相关概念
 ## 5.1 QoS（Quality of Service）
 
@@ -986,7 +1005,7 @@ C++ 规范（如 Google C++ Style Guide）明确规定：所有单参数构造�
 ## 7.5 数组
 std::array<int, 3> data{1, 2, 3}               固定长度，编译时已确定
 std::vector<int> data{1, 2, 3, 4}              动态数组
-vector.push_back(5);                           填加数据
+vector.push_back(5);                           增加数据
 
 ## 7.6 lambda表达式
 本质上是一种“匿名函数”——你可以在需要传函数的地方，就地写出一段简短逻辑，而不用专门去外面定义一个具名函数或写一个繁琐的仿函数类。
@@ -1079,4 +1098,21 @@ frame.erase(          // 删除指定范围的数据
 6. 移动构造	            std::vector<uint8_t> moved(std::move(buf));	              转移容器所有权，避免大数组拷贝	转移后原 buf 变为空（处于有效但未指定大小的状态）
 7. 迭代器/区间构造	     std::vector<uint8_t> sub(buf.begin(), buf.begin() + 4);   截取现有容器的一段，或从数组/其他容器拷贝区间	区间左闭右开 [first, last)
 
+## 7.10 Linux 串口设备与权限
+Linux 将串口设备以设备文件的形式暴露给用户空间程序。
+常见的设备文件：
+/dev/ttyS0	         传统或板载串口
+/dev/ttyUSB0	       USB 转串口芯片，例如 CH340、CP2102
+/dev/ttyACM0	       USB CDC ACM 虚拟串口
+/dev/pts/0	         伪终端设备
 
+数据传递过程：
+用户空间程序（C++应用程序）--> Linux 系统调用（open()/read()/write()/close()）--> 设备文件（/dev/ttyUSB0）--> Linux 内核（TTY 子系统、USB 串口驱动）--> USB 转串口芯片 --> STM32（USART2 收发数据）
+
+对于应用层来说，不需要直接控制 STM32 的 USART 寄存器，也不需要直接操作 USB 控制器，我们只需要通过 Linux 提供的设备文件和系统调用完成串口通信。
+
+文件描述符 fd：
+0       标准输入stdin
+1       标准输出stdout
+2       标准错误stderr
+3       串口设备 /dev/ttyUSB0
