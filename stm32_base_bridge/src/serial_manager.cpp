@@ -27,8 +27,7 @@ void SerialManager::close_port()
     }
 }
 
-bool SerialManager::open_port(
-    const std::string& port)
+bool SerialManager::open_port(const std::string& port)
 {
     // 已经打开设备，不允许重复打开
     if (is_open())
@@ -123,4 +122,59 @@ bool SerialManager::configure_port()
     }
 
     return true;
+}
+
+bool SerialManager::read(std::vector<uint8_t>& data)
+{
+    // 1. 清除上一次读取结果
+    data.clear();
+
+    // 2. 检查串口状态
+    if (!is_open())
+    {
+        return false;
+    }
+
+    // 3. 创建临时接收缓存
+    uint8_t buffer[4096];
+
+    // 4. 读取串口数据
+    ssize_t n = ::read(
+        fd_,
+        buffer,
+        sizeof(buffer));
+
+    // 5. 成功读取数据
+    if (n > 0)
+    {
+        data.assign(buffer, buffer + n);
+
+        return true;
+    }
+
+    // 6. 当前没有数据
+    if (n == 0)
+    {
+        return true;
+    }
+
+    // 7. 暂时没有可读数据
+    if (errno == EAGAIN ||
+        errno == EWOULDBLOCK)
+    {
+        return true;
+    }
+
+    // 8. 系统调用被中断
+    if (errno == EINTR)
+    {
+        return true;
+    }
+
+    // 9. 其他I/O错误
+    std::cerr << "Serial read failed: "
+              << std::strerror(errno)
+              << '\n';
+
+    return false;
 }

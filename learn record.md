@@ -561,6 +561,41 @@ int close(
   int fd                            设备描述符
 );
 
+## 4.12 read
+需要include <unistd.h>
+ssize_t read(
+  int fd,                           要读取的文件描述符
+  void* buf,                        用于存放读取数据的内存地址
+  size_t count                      本次最多读取的字节数
+);
+ssize_t   有符号整数类型
+size_t    无符号整数类型
+返回值类型：
+EAGAIN	                 暂时没有可读数据	          等待下一次轮询
+EWOULDBLOCK	             操作当前会阻塞	            等待下一次轮询
+EINTR	                   系统调用被信号中断	         重试或留到下一次轮询
+EBADF	                   文件描述符无效             检查资源状态
+EIO	                     I/O 错误	                 通知上层进行故障处理
+ENODEV	                 设备不可用	                检查设备连接
+
+## 4.13 write
+需要include <unistd.h>
+ssize_t write(
+    int fd,                         要写入的目标文件描述符
+    const void* buf,                待发送数据的地址
+    size_t count                    请求写入长度
+);
+
+## 4.14 openpty
+需要include <pty.h>
+int openpty(                          伪终端开启函数
+  int* amaster,                       输出 Master 文件描述符
+  int* aslave,                        输出 Slave 文件描述符
+  char* name,                         输出 Slave 设备路径
+  const struct termios* termp,        初始终端配置，可以传入 nullptr
+  const struct winsize* winp          初始终端窗口大小，可以传入 nullptr
+);
+
 # 5. 相关概念
 ## 5.1 QoS（Quality of Service）
 
@@ -1019,7 +1054,7 @@ C++ 规范（如 Google C++ Style Guide）明确规定：所有单参数构造�
 #include <chrono>                定时器需要用到 搭配using namespace std::chrono_literals;使用，可以在函数中直接写1s 500ms
 #include <iomanip>               iostream的辅助头文件，用来控制 std::cin、std::cout 及文件流等 I/O 流的格式化显示行为（例如 std::hex 输出切换成十六进制输出，接在std::cout <<后）
 #include <cassert>               是 C/C++ 提供的断言宏，assert(value ++ 10);如果条件成立，程序继续运行；如果不成立，程序会输出断言失败信息，并异常终止
-
+#include <utility>               std::move会用到
 ## 7.5 数组
 std::array<int, 3> data{1, 2, 3}               固定长度，编译时已确定
 std::vector<int> data{1, 2, 3, 4}              动态数组
@@ -1107,6 +1142,10 @@ frame.erase(          // 删除指定范围的数据
   frame.begin() + 2   // 数据结尾，不包含下标2
 );
 
+frame.assign(         // 用指定范围的数据替换容器中的原有内容
+  buffer,
+  buffer + n
+);
 常用构造方式：
 1. 默认构造	            std::vector<uint8_t> buf;	                                空容器，后续通过 push_back、insert 动态追加	大小为 0，不分配元素空间
 2. 指定大小(默认填充)	   std::vector<int> v(10);	                                 预分配 10 个元素并初始化为默认值（如 0）	数值类型默认初始化为 0

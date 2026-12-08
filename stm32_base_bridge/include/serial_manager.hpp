@@ -2,6 +2,8 @@
 #define STM32_BASE_BRIDGE_SERIAL_MANAGER_HPP
 
 #include <string>
+#include <vector>
+#include <cstdint>
 
 class SerialManager
 {
@@ -21,6 +23,8 @@ public:
     void close_port();
 
     bool is_open() const;
+
+    bool read(std::vector<uint8_t>& data);
 
 private:
     bool configure_port();
