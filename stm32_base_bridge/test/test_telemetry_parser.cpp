@@ -322,19 +322,3 @@ void test_continuous_stream()
 
     std::cout << "test_continuous_stream: PASS\n";
 }
-int main()
-{
-    test_all_split_points();
-    test_merged_frames();
-    test_mixed_frames();
-    test_error_recovery();
-    test_bounded_noise();
-    test_buffer_limit();
-    test_empty_input();
-
-    test_continuous_stream();
-
-    std::cout << "All tests passed!\n";
-
-    return 0;
-}

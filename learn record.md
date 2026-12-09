@@ -596,6 +596,31 @@ int openpty(                          伪终端开启函数
   const struct winsize* winp          初始终端窗口大小，可以传入 nullptr
 );
 
+## 4.15 poll
+需要include <poll.h>
+int poll(
+  struct pollfd* fds,                 需要监听的文件描述符结构体数组
+  nfds_t nfds,                        需要监听的文件描述符数量
+  int timeout                         最长等待时间，单位毫秒。可以设置：-1（无限等待）、0（立即检查，不等待）、大于0（最多等待指定时间）
+);
+pollfd结构体：
+struct pollfd
+{
+    int fd;                            需要监听的文件描述符
+    short events;                      希望监听的事件
+    short revents;                     实际发生的事件
+};
+返回值：
+> 0：就绪的文件描述符数量
+== 0：在指定的 timeout 时间内没有任何描述符就绪。
+< 0：调用失败，设置 errno
+常见事件类型：
+POLLIN	            有数据可读
+POLLOUT	            可以写入数据
+POLLERR	            设备或 I/O 错误
+POLLHUP	            连接挂断
+POLLNVAL	          无效的文件描述符
+
 # 5. 相关概念
 ## 5.1 QoS（Quality of Service）
 

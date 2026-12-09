@@ -6,6 +6,8 @@
 #include <iostream>
 #include <cerrno>
 #include <cstring>
+#include <poll.h>
+#include <chrono>
 
 SerialManager::~SerialManager()
 {
@@ -177,4 +179,137 @@ bool SerialManager::read(std::vector<uint8_t>& data)
               << '\n';
 
     return false;
+}
+
+bool SerialManager::write(
+    const std::vector<uint8_t>& data)
+{
+    // 1. 检查串口状态
+    if (!is_open())
+    {
+        return false;
+    }
+
+    // 2. 设置整个写入操作的截止时间
+    const auto deadline =
+        std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(20);
+
+    // 3. 记录累计写入的字节数
+    std::size_t offset = 0;
+
+    while (offset < data.size())
+    {
+        // 4. 检查是否超过总时间限制
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            std::cerr << "Serial write timeout\n";
+
+            return false;
+        }
+
+        // 5. 尝试写入剩余数据
+        ssize_t n = ::write(
+            fd_,
+            data.data() + offset,
+            data.size() - offset
+        );
+
+        // 6. 成功写入部分或全部数据
+        if (n > 0)
+        {
+            offset += static_cast<std::size_t>(n);
+
+            continue;
+        }
+
+        // 7. 系统调用被信号中断
+        if (n < 0 && errno == EINTR)
+        {
+            continue;
+        }
+
+        // 8. 判断是否发生严重写入错误
+        if (n < 0 &&
+            errno != EAGAIN &&
+            errno != EWOULDBLOCK)
+        {
+            std::cerr << "Serial write failed: "
+                      << std::strerror(errno)
+                      << '\n';
+
+            return false;
+        }
+
+        // 9. 暂时无法写入，计算剩余时间
+        const auto now =
+            std::chrono::steady_clock::now();
+
+        if (now >= deadline)
+        {
+            std::cerr << "Serial write timeout\n";
+
+            return false;
+        }
+
+        const auto remaining =
+            std::chrono::ceil<std::chrono::milliseconds>(
+                deadline - now
+            ).count();
+
+        // 10. 等待串口恢复可写
+        struct pollfd pfd{};
+
+        pfd.fd = fd_;
+        pfd.events = POLLOUT;
+
+        int ret = ::poll(
+            &pfd,
+            1,
+            static_cast<int>(remaining)
+        );
+
+        // 11. poll等待超时
+        if (ret == 0)
+        {
+            std::cerr << "Serial write timeout\n";
+
+            return false;
+        }
+
+        // 12. poll系统调用失败
+        if (ret < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+
+            std::cerr << "Serial poll failed: "
+                      << std::strerror(errno)
+                      << '\n';
+
+            return false;
+        }
+
+        // 13. 检查设备异常事件
+        if (pfd.revents &
+            (POLLERR | POLLHUP | POLLNVAL))
+        {
+            std::cerr << "Serial poll device error\n";
+
+            return false;
+        }
+
+        // 14. 检查可写事件
+        if (!(pfd.revents & POLLOUT))
+        {
+            return false;
+        }
+
+        // 串口可写，进入下一轮循环
+    }
+
+    // 15. 所有数据均已写入
+    return true;
 }

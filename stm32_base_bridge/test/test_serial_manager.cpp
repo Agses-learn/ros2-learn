@@ -6,7 +6,10 @@
 #include <chrono>
 #include <thread>
 #include <iomanip>
+#include <fcntl.h>
+#include <cerrno>
 
+void test_initial_state();
 // 1. 测试初始状态
 void test_initial_state()
 {
@@ -255,6 +258,255 @@ void test_read_pty()
     std::cout << "test_read_pty: PASS\n";
 }
 
+void test_write_when_closed()
+{
+    SerialManager serial;
+
+    const std::vector<uint8_t> data = {
+        0xA5, 0x5A, 0x01, 0x02
+    };
+
+    bool result = serial.write(data);
+
+    assert(!result);
+    assert(!serial.is_open());
+
+    std::cout << "test_write_when_closed: PASS\n";
+}
+
+void test_write_empty()
+{
+    int master_fd = -1;
+    int slave_fd = -1;
+
+    char slave_name[256]{};
+
+    int result = openpty(
+        &master_fd,
+        &slave_fd,
+        slave_name,
+        nullptr,
+        nullptr
+    );
+
+    assert(result == 0);
+
+    SerialManager serial;
+
+    bool opened = serial.open_port(slave_name);
+
+    assert(opened);
+
+    ::close(slave_fd);
+
+    // 创建空数据
+    const std::vector<uint8_t> data;
+
+    // 发送空数据
+    bool success = serial.write(data);
+
+    assert(success);
+    assert(serial.is_open());
+
+    serial.close_port();
+
+    ::close(master_fd);
+
+    std::cout << "test_write_empty: PASS\n";
+}
+
+void test_write_pty()
+{
+    int master_fd = -1;
+    int slave_fd = -1;
+
+    char slave_name[256]{};
+
+    // 1. 创建PTY
+    int result = openpty(
+        &master_fd,
+        &slave_fd,
+        slave_name,
+        nullptr,
+        nullptr
+    );
+
+    assert(result == 0);
+
+    // 2. 打开Slave串口
+    SerialManager serial;
+
+    bool opened = serial.open_port(slave_name);
+
+    assert(opened);
+
+    ::close(slave_fd);
+
+    // 3. 将Master设置为非阻塞模式
+    int flags = ::fcntl(master_fd, F_GETFL);
+
+    assert(flags >= 0);
+
+    result = ::fcntl(
+        master_fd,
+        F_SETFL,
+        flags | O_NONBLOCK
+    );
+
+    assert(result == 0);
+
+    // 4. 构造待发送数据
+    const std::vector<uint8_t> tx_data = {
+        0xA5, 0x5A, 0x0D, 0x0A,
+        0x11, 0x13, 0x00, 0xFF
+    };
+
+    // 5. 通过SerialManager发送
+    bool success = serial.write(tx_data);
+
+    assert(success);
+
+    // 6. 模拟STM32接收数据
+    std::vector<uint8_t> received;
+
+    uint8_t buffer[4096];
+
+    for (int i = 0; i < 100; ++i)
+    {
+        ssize_t n = ::read(
+            master_fd,
+            buffer,
+            sizeof(buffer)
+        );
+
+        if (n > 0)
+        {
+            received.insert(
+                received.end(),
+                buffer,
+                buffer + n
+            );
+        }
+        else if (n < 0)
+        {
+            assert(
+                errno == EAGAIN ||
+                errno == EWOULDBLOCK ||
+                errno == EINTR
+            );
+        }
+
+        if (received.size() >= tx_data.size())
+        {
+            break;
+        }
+
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(1)
+        );
+    }
+
+    // 7. 验证数据完全一致
+    assert(received == tx_data);
+
+    std::cout << "Master received: ";
+
+    for (uint8_t byte : received)
+    {
+        std::cout << std::hex
+                  << std::uppercase
+                  << std::setw(2)
+                  << std::setfill('0')
+                  << static_cast<int>(byte)
+                  << ' ';
+    }
+
+    std::cout << std::dec << '\n';
+
+    // 8. 释放资源
+    serial.close_port();
+
+    ::close(master_fd);
+
+    std::cout << "test_write_pty: PASS\n";
+}
+
+void test_write_timeout()
+{
+    int master_fd = -1;
+    int slave_fd = -1;
+
+    char slave_name[256]{};
+
+    // 1. 创建PTY
+    int result = openpty(
+        &master_fd,
+        &slave_fd,
+        slave_name,
+        nullptr,
+        nullptr
+    );
+
+    assert(result == 0);
+
+    // 2. 打开虚拟串口
+    SerialManager serial;
+
+    bool opened = serial.open_port(slave_name);
+
+    assert(opened);
+
+    ::close(slave_fd);
+
+    // 3. 构造1MB数据
+    const std::vector<uint8_t> data(
+        1024 * 1024,
+        0xA5
+    );
+
+    // 4. 记录写入开始时间
+    const auto start =
+        std::chrono::steady_clock::now();
+
+    // 5. 尝试发送全部数据
+    // 注意：Master端不读取任何数据
+    bool success = serial.write(data);
+
+    // 6. 计算整个写入操作的耗时
+    const auto end =
+        std::chrono::steady_clock::now();
+
+    const auto elapsed =
+        std::chrono::duration_cast<
+            std::chrono::milliseconds
+        >(end - start).count();
+
+    std::cout << "Write size: "
+              << data.size()
+              << " bytes\n";
+
+    std::cout << "Write elapsed: "
+              << elapsed
+              << " ms\n";
+
+    // 7. 验证超时返回
+    assert(!success);
+
+    // 允许毫秒取整及系统调度误差
+    assert(elapsed >= 19);
+    assert(elapsed < 200);
+
+    // 8. 验证资源状态
+    assert(serial.is_open());
+
+    // 9. 释放资源
+    serial.close_port();
+
+    ::close(master_fd);
+
+    std::cout << "test_write_timeout: PASS\n";
+}
+
 int main()
 {
     // D33 测试
@@ -270,6 +522,10 @@ int main()
     test_open_pty();
     test_read_pty();
 
+    test_write_when_closed();
+    test_write_empty();
+    test_write_pty();
+    test_write_timeout();
     std::cout << "All tests passed!\n";
 
     return 0;

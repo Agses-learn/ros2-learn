@@ -26,6 +26,8 @@ public:
 
     bool read(std::vector<uint8_t>& data);
 
+    bool write(const std::vector<uint8_t>& data);
+
 private:
     bool configure_port();
 
