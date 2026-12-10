@@ -28,6 +28,8 @@ public:
 
     bool write(const std::vector<uint8_t>& data);
 
+    bool flush_input();
+
 private:
     bool configure_port();
 

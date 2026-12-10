@@ -22,6 +22,8 @@ public:
 
     void print_buffer() const;
 
+    void clear_buffer();
+
 private:
     int find_header() const;
 

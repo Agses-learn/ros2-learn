@@ -165,3 +165,8 @@ void TelemetryParser::print_buffer() const
 
     std::cout << std::dec << '\n';
 }
+
+void TelemetryParser::clear_buffer()
+{
+    buffer_.clear();
+}

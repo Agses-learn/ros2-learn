@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <fcntl.h>
 #include <cerrno>
+#include <poll.h>
 
 void test_initial_state();
 // 1. 测试初始状态
@@ -507,25 +508,257 @@ void test_write_timeout()
     std::cout << "test_write_timeout: PASS\n";
 }
 
+void test_read_hangup()
+{
+    int master_fd = -1;
+    int slave_fd = -1;
+
+    char slave_name[256]{};
+
+    // 1. 创建PTY
+    int result = openpty(
+        &master_fd,
+        &slave_fd,
+        slave_name,
+        nullptr,
+        nullptr
+    );
+
+    assert(result == 0);
+
+    // 2. 打开虚拟串口
+    SerialManager serial;
+
+    bool opened = serial.open_port(slave_name);
+
+    assert(opened);
+
+    ::close(slave_fd);
+
+    // 3. 验证正常连接时无数据读取
+    std::vector<uint8_t> data;
+
+    bool success = serial.read(data);
+
+    assert(success);
+    assert(data.empty());
+
+    std::cout
+        << "Before hangup: read success\n";
+
+    // 4. 模拟STM32断开连接
+    ::close(master_fd);
+
+    master_fd = -1;
+
+    // 5. 检测设备异常
+    bool detected = false;
+
+    for (int i = 0; i < 100; ++i)
+    {
+        success = serial.read(data);
+
+        if (!success)
+        {
+            detected = true;
+
+            break;
+        }
+
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(1)
+        );
+    }
+
+    assert(detected);
+    assert(data.empty());
+
+    std::cout
+        << "After hangup: read failed\n";
+
+    // 6. 此时SerialManager仍持有fd
+    assert(serial.is_open());
+
+    // 7. 主动释放串口资源
+    serial.close_port();
+
+    assert(!serial.is_open());
+
+    std::cout << "test_read_hangup: PASS\n";
+}
+
+void test_flush_when_closed()
+{
+    SerialManager serial;
+
+    assert(!serial.is_open());
+
+    bool success = serial.flush_input();
+
+    assert(!success);
+
+    std::cout
+        << "test_flush_when_closed: PASS\n";
+}
+
+void test_flush_input()
+{
+    int master_fd = -1;
+    int slave_fd = -1;
+
+    char slave_name[256]{};
+
+    // 1. 创建PTY
+    int result = openpty(
+        &master_fd,
+        &slave_fd,
+        slave_name,
+        nullptr,
+        nullptr
+    );
+
+    assert(result == 0);
+
+    SerialManager serial;
+
+    bool opened = serial.open_port(slave_name);
+
+    assert(opened);
+
+    // 暂时保留slave_fd，
+    // 用于确认旧数据已经到达接收缓冲区
+
+    // 2. 模拟旧数据
+    const std::vector<uint8_t> old_data = {
+        0x11, 0x22, 0x33, 0x44
+    };
+
+    ssize_t n = ::write(
+        master_fd,
+        old_data.data(),
+        old_data.size()
+    );
+
+    assert(n == 4);
+
+    // 3. 确认旧数据已经到达
+    struct pollfd pfd{};
+
+    pfd.fd = slave_fd;
+    pfd.events = POLLIN;
+
+    int ret = ::poll(&pfd, 1, 100);
+
+    assert(ret == 1);
+    assert(pfd.revents & POLLIN);
+
+    std::cout
+        << "Old data available: PASS\n";
+
+    // 4. 清除内核接收缓冲区
+    bool success = serial.flush_input();
+
+    assert(success);
+
+    std::vector<uint8_t> data;
+
+    success = serial.read(data);
+
+    assert(success);
+    assert(data.empty());
+
+    std::cout
+        << "After flush: "
+        << data.size()
+        << " bytes\n";
+
+    // 5. 模拟新数据
+    const std::vector<uint8_t> new_data = {
+        0xA5, 0x5A, 0x01, 0x02
+    };
+
+    n = ::write(
+        master_fd,
+        new_data.data(),
+        new_data.size()
+    );
+
+    assert(n == 4);
+
+    // 6. 接收新数据
+    std::vector<uint8_t> received;
+
+    for (int i = 0; i < 100; ++i)
+    {
+        success = serial.read(data);
+
+        assert(success);
+
+        received.insert(
+            received.end(),
+            data.begin(),
+            data.end()
+        );
+
+        if (received.size() >= new_data.size())
+        {
+            break;
+        }
+
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(1)
+        );
+    }
+
+    // 7. 验证只收到新数据
+    assert(received == new_data);
+
+    std::cout
+        << "New data received: PASS\n";
+
+    // 8. 释放资源
+    serial.close_port();
+
+    ::close(slave_fd);
+    ::close(master_fd);
+
+    std::cout << "test_flush_input: PASS\n";
+}
+
 int main()
 {
-    // D33 测试
     test_initial_state();
+
     test_nonexistent_port();
+
     test_invalid_device();
+
     test_repeated_close();
 
-    // D34 新增测试
     test_read_when_closed();
+
     test_read_clear_old_data();
 
     test_open_pty();
+
     test_read_pty();
 
     test_write_when_closed();
+
     test_write_empty();
+
     test_write_pty();
+
     test_write_timeout();
+
+    // D35：设备挂断测试
+    test_read_hangup();
+
+    // D35：接收缓冲区清理测试
+    test_flush_when_closed();
+
+    test_flush_input();
+
     std::cout << "All tests passed!\n";
 
     return 0;

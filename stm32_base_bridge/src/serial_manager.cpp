@@ -137,6 +137,50 @@ bool SerialManager::read(std::vector<uint8_t>& data)
         return false;
     }
 
+    // 检查串口事件
+    struct pollfd pfd{};
+
+    pfd.fd = fd_;
+    pfd.events = POLLIN;
+
+    int ret = ::poll(&pfd, 1, 0);
+
+    // 1. poll系统调用失败
+    if (ret < 0)
+    {
+        if (errno == EINTR)
+        {
+            return true;
+        }
+
+        std::cerr << "Serial read poll failed: "
+                << std::strerror(errno)
+                << '\n';
+
+        return false;
+    }
+
+    // 2. 当前没有任何事件
+    if (ret == 0)
+    {
+        return true;
+    }
+
+    // 3. 检查设备异常
+    if (pfd.revents &
+        (POLLERR | POLLHUP | POLLNVAL))
+    {
+        std::cerr << "Serial read device error\n";
+
+        return false;
+    }
+
+    // 4. 当前没有可读事件
+    if (!(pfd.revents & POLLIN))
+    {
+        return true;
+    }
+
     // 3. 创建临时接收缓存
     uint8_t buffer[4096];
 
@@ -311,5 +355,24 @@ bool SerialManager::write(
     }
 
     // 15. 所有数据均已写入
+    return true;
+}
+
+bool SerialManager::flush_input()
+{
+    if (!is_open())
+    {
+        return false;
+    }
+
+    if (::tcflush(fd_, TCIFLUSH) < 0)
+    {
+        std::cerr << "Serial flush input failed: "
+                  << std::strerror(errno)
+                  << '\n';
+
+        return false;
+    }
+
     return true;
 }

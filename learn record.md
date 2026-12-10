@@ -621,6 +621,20 @@ POLLERR	            设备或 I/O 错误
 POLLHUP	            连接挂断
 POLLNVAL	          无效的文件描述符
 
+## 4.16 tcflush()
+#include <termios.h>
+
+int tcflush(
+    int fd,                            串口文件描述符
+    int queue_selector                 指定需要清理的缓冲区
+);
+返回0表示操作成功，返回 -1 表示失败
+
+queue_selector 的三个选项:
+TCIFLUSH	                   已接收但尚未读取的数据
+TCOFLUSH	                   已写入但尚未发送的数据
+TCIOFLUSH	                   同时清除上述两种数据
+
 # 5. 相关概念
 ## 5.1 QoS（Quality of Service）
 
@@ -839,6 +853,15 @@ if(BUILD_TESTING)
       include
   )
 endif()
+
+## 5.9 有限状态机(Finite State Machine)
+FSM 是一种将程序运行过程划分为若干有限状态，并根据特定事件和条件在不同状态之间进行切换的设计方法。
+状态机的四个基本组成部分如下：
+状态	      State	         程序当前处于什么阶段
+事件	      Event	         发生了什么事情
+转换条件	  Guard	          是否满足切换条件
+动作	      Action	       状态切换时需要执行什么操作
+
 
 # 6. Something
 ## 6.1 项目介绍
@@ -1146,6 +1169,10 @@ cd build
 cmake ..               # 读取上一级目录的 CMakeLists.txt，然后在当前 build 目录生成构建系统（Makefile）
 cmake --build .        # 让 CMake 调用底层的构建工具（如 make 或 ninja），对“当前所在目录（.）”里的已配置项目执行实际编译（即执行Makefile）。
 
+cmake -S                     # 当前目录为源代码目录
+cmake -B build               # 将构建文件生成到 build 目录
+-DCMAKE_BUILD_TYPE=Debug     # 使用 Debug 构建模式
+
 ## 7.9 vector
 frame.push_back(x);   // 末尾追加
 frame.size();         // 当前元素个数
@@ -1198,3 +1225,53 @@ Linux 将串口设备以设备文件的形式暴露给用户空间程序。
 1       标准输出stdout
 2       标准错误stderr
 3       串口设备 /dev/ttyUSB0
+
+## 7.11 enum class
+C++11引入，使用时必须明确指定枚举类型，例如：
+enum class ConnectionState
+{
+    DISCONNECTED,
+    CONNECTED_NOT_READY,
+    READY
+};
+ConnectionState state =
+    ConnectionState::DISCONNECTED;
+
+## 7.12 std::optional
+#include <optional>
+C++17引入，专门用于表示可选值的类型
+
+使用方式：
+std::optional<int> value;
+此时 value 内部没有有效值。赋值之后：
+value = 100;
+此时内部保存了一个有效的 int 类型数据。
+
+常用操作：
+value.has_value()	           判断是否存在有效值
+value = 100	                 设置有效值
+value.value()	               获取内部值
+*value	                     获取内部值
+value.reset()	               清除内部值
+value = std::nullopt	       设置为空
+value.value_or(0)	           有值则返回值，否则返回默认值0
+注：如果 optional 中没有有效值，直接调用 value() 会抛出 std::bad_optional_access 异常，所以通常需要先判断是否存在有效值
+
+## 7.13 using类型别名
+例如：std::chrono::steady_clock::time_point
+如果每次都完整编写，代码会显得比较繁琐，因此可以使用 using 定义类型别名：
+using Clock = std::chrono::steady_clock;
+using TimePoint = Clock::time_point;
+
+之后就可以简化为：
+TimePoint now = Clock::now();
+std::optional<TimePoint> last_rx_;
+
+## 7.13 std::clamp
+#include <algorithm>
+C++17引入，限幅函数
+std::clamp(
+  value,
+  min,
+  max
+);

@@ -322,3 +322,71 @@ void test_continuous_stream()
 
     std::cout << "test_continuous_stream: PASS\n";
 }
+
+void test_clear_buffer()
+{
+    TelemetryParser parser;
+
+    auto frame = fixture_frame();
+
+    // 1. 模拟断线前收到20字节半包
+    std::vector<uint8_t> partial(
+        frame.begin(),
+        frame.begin() + 20
+    );
+
+    auto samples = parser.feed(partial);
+
+    assert(samples.empty());
+    assert(parser.buffered_size() == 20);
+
+    std::cout << "Before clear: "
+              << parser.buffered_size()
+              << " bytes\n";
+
+    // 2. 模拟重新连接时清除旧缓存
+    parser.clear_buffer();
+
+    assert(parser.buffered_size() == 0);
+
+    std::cout << "After clear: "
+              << parser.buffered_size()
+              << " bytes\n";
+
+    // 3. 模拟新连接收到完整遥测帧
+    samples = parser.feed(frame);
+
+    assert(samples.size() == 1);
+    assert(parser.buffered_size() == 0);
+
+    assert(parser.crc_errors() == 0);
+    assert(parser.format_errors() == 0);
+
+    std::cout << "New frame decoded: PASS\n";
+
+    std::cout << "test_clear_buffer: PASS\n";
+}
+
+int main()
+{
+    test_all_split_points();
+
+    test_merged_frames();
+
+    test_mixed_frames();
+
+    test_error_recovery();
+
+    test_bounded_noise();
+
+    test_buffer_limit();
+
+    test_empty_input();
+
+    // D35 新增：缓存清理测试
+    test_clear_buffer();
+
+    std::cout << "All tests passed!\n";
+
+    return 0;
+}
