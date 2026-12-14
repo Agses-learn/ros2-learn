@@ -459,6 +459,17 @@ colcon list                                   查看所有功能包
 colcon build --packages-select [功能包]        只构建指定功能包
 colcon build --packages-up-to [功能包]         构建指定功能包及其递归依赖
 
+## 3.5 CTest
+ctest -N	                                     查看所有测试
+ctest	                                         执行全部测试
+ctest -V	                                     显示详细日志
+ctest -R serial	                               按名称匹配测试
+ctest -I 2,4	                                 运行编号2至4的测试
+ctest --output-on-failure	                     输出失败日志
+ctest --rerun-failed	                         重跑失败测试
+ctest -j4	                                     并行运行测试
+ctest --repeat until-fail:50	                 重复测试稳定性
+
 ## other
 --symlink-install
 对于非编译型文件或脚本（如 Python 脚本、Launch 文件、URDF 模型、YAML 配置文件等），colcon 不会去复制它们，而是在 install/ 目录下创建一个指向 src/ 源码文件的软链接。如果加了该参数：因为 install/ 目录下的文件只是指向 src/ 的快捷方式，直接修改 src/ 中的 Python 代码或 Launch 文件并保存，重新运行节点就能直接生效，完全不需要重新编译
@@ -862,6 +873,9 @@ FSM 是一种将程序运行过程划分为若干有限状态，并根据特定�
 转换条件	  Guard	          是否满足切换条件
 动作	      Action	       状态切换时需要执行什么操作
 
+## 5.10 CTest 测试框架
+CTest 是 CMake 自带的测试驱动与测试运行工具，配合 enable_testing() 和 add_test() 使用，用来自动执行项目中注册好的测试可执行文件或测试脚本，并汇总通过/失败结果。
+它本身不是像 GoogleTest（GTest）或 Catch2 那样的断言/测试框架，而是一个“测试调度器”——只要测试程序能正常跑起来并以退出码 0 表示通过、非零表示失败，CTest 就能统一管理和运行它。
 
 # 6. Something
 ## 6.1 项目介绍

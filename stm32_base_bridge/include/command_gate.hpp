@@ -12,13 +12,20 @@ struct VelocityCommand
     double wz{0.0};
 };
 
+struct CommandGateConfig
+{
+    std::chrono::milliseconds timeout{200};
+    double max_linear{0.5};
+    double max_angular{3.0};
+};
+
 class CommandGate
 {
 public:
     using Clock = std::chrono::steady_clock;
     using TimePoint = Clock::time_point;
 
-    CommandGate() = default;
+    explicit CommandGate(const CommandGateConfig& config = {});
 
     // 接收新的速度指令
     bool accept(
@@ -39,21 +46,14 @@ public:
     void clear();
 
 private:
+    // 保存配置参数
+    CommandGateConfig config_;
+
     // 当前保存的速度指令
     VelocityCommand command_;
 
     // 最近一次有效指令接收时间
     std::optional<TimePoint> received_;
-
-    // 最大线速度
-    static constexpr double MAX_LINEAR{0.5};
-
-    // 最大角速度
-    static constexpr double MAX_ANGULAR{3.0};
-
-    // 指令超时时间
-    static constexpr std::chrono::milliseconds
-        CMD_TIMEOUT{200};
 
     // 不支持方向的速度容差
     static constexpr double EPSILON{1e-9};

@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+
+<package format="3">
+
+    <name>stm32_base_bridge_cpp</name>
+
+    <version>0.0.1</version>
+
+    <description>
+        C++ STM32 serial bridge for CuriousRobot
+    </description>
+
+    <maintainer email="maintainer@example.com">
+        CuriousRobot Maintainer
+    </maintainer>
+
+    <license>TODO</license>
+
+    <buildtool_depend>ament_cmake</buildtool_depend>
+
+    <depend>rclcpp</depend>
+
+    <depend>geometry_msgs</depend>
+
+    <depend>nav_msgs</depend>
+
+    <depend>sensor_msgs</depend>
+
+    <depend>diagnostic_msgs</depend>
+
+    <depend>rcl_interfaces</depend>
+
+    <export>
+        <build_type>ament_cmake</build_type>
+    </export>
+
+</package>

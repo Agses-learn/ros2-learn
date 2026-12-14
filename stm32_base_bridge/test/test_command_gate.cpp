@@ -231,6 +231,42 @@ void test_no_stale_command_recovery()
         << "test_no_stale_command_recovery: PASS\n";
 }
 
+void test_custom_config()
+{
+    CommandGateConfig config;
+
+    config.timeout = Milliseconds(300);
+    config.max_linear = 0.2;
+    config.max_angular = 1.5;
+
+    CommandGate gate(config);
+
+    auto now = Clock::now();
+
+    assert(gate.accept(0.8, -4.0, now, true));
+
+    auto cmd = gate.output(now, true);
+
+    assert(cmd.vx == 0.2);
+    assert(cmd.wz == -1.5);
+
+    cmd = gate.output(
+        now + Milliseconds(299),
+        true
+    );
+
+    assert(cmd.vx == 0.2);
+
+    cmd = gate.output(
+        now + Milliseconds(300),
+        true
+    );
+
+    assert(is_zero(cmd));
+
+    std::cout << "test_custom_config: PASS\n";
+}
+
 int main()
 {
     test_initial_state();
@@ -251,6 +287,8 @@ int main()
 
     test_no_stale_command_recovery();
 
+    test_custom_config();
+    
     std::cout
         << "All command gate tests passed!\n";
 
