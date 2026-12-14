@@ -545,7 +545,8 @@ std::bind(
 ## 4.8 声明参数 declare_parameter
 declare_parameter(
   "queue_size",                  #参数名
-  10                             #值
+  10,                            #默认值
+  descriptor                     #可选，用于附加说明文档、读写权限、取值范围或动态类型设置
 )
 
 ## 4.9 callgroup函数 create_callback_group
