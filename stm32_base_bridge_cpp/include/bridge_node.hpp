@@ -6,11 +6,18 @@
 #include <string>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 
 #include "serial_manager.hpp"
 #include "telemetry_parser.hpp"
 #include "connection_manager.hpp"
 #include "command_gate.hpp"
+
+#include <geometry_msgs/msg/twist.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/temperature.hpp>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 
 // BridgeNode 统一配置结构体
 struct BridgeConfig
@@ -54,12 +61,28 @@ private:
     using Clock = std::chrono::steady_clock;
     using TimePoint = Clock::time_point;
 
+    // 初始化定时器
+    void setup_timers();
+
+    // 串口通信轮询
+    void poll();
+
+    // 发布诊断信息
+    void publish_diagnostics();
+
+    // 初始化 ROS 2 通信接口
+    void setup_interfaces();
+
+    // 速度指令接收回调
+    void on_command(const geometry_msgs::msg::Twist& msg);
+
     // 参数管理
     void load_parameters();
 
     void validate_parameters() const;
 
     CommandGateConfig make_gate_config() const;
+    ConnectionConfig make_connection_config() const;
 
     // 统一配置
     BridgeConfig config_;
@@ -72,6 +95,58 @@ private:
     ConnectionManager connection_;
 
     CommandGate gate_;
+
+    // ============================
+    // 业务状态变量
+    // ============================
+
+    // 上位机发送控制帧的序列号
+    uint16_t seq_{0};
+
+    // 最近一次发送控制指令的时间
+    std::optional<TimePoint> last_tx_;
+
+    // 最近一次有效遥测接收时间
+    std::optional<TimePoint> last_rx_;
+
+    // STM32 最近一次遥测时间戳
+    std::optional<uint32_t> last_stamp_;
+
+    // STM32 最近一次遥测序列号
+    std::optional<uint16_t> last_seq_;
+
+    // 最新遥测状态标志
+    uint8_t flags_{0};
+
+    // ============================
+    // 诊断统计变量
+    // ============================
+
+    // 已接收的有效遥测帧数量
+    uint64_t received_frames_{0};
+
+    // 遥测序列号缺失数量
+    uint64_t sequence_gaps_{0};
+
+    // 检测到的 MCU 重启次数
+    uint64_t restarts_{0};
+
+    // 串口异常次数
+    uint64_t serial_errors_{0};
+
+    // 最近一次串口错误信息
+    std::string last_error_;
+
+    rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;
+    rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::Temperature>::SharedPtr temperature_pub_;
+    rclcpp::Publisher<diagnostic_msgs::msg::Diagnostic_array>::SharedPtr diagnostic_pub_;
+    // 通信轮询定时器
+    rclcpp::TimerBase::SharedPtr poll_timer_;
+
+    // 诊断信息定时器
+    rclcpp::TimerBase::SharedPtr diagnostics_timer_;
 };
 
 #endif

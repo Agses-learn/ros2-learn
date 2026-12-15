@@ -11,6 +11,13 @@ enum class ConnectionState
     READY
 };
 
+struct ConnectionConfig
+{
+    std::chrono::milliseconds reconnect_interval{1000};
+
+    std::chrono::milliseconds telemetry_timeout{500};
+};
+
 class ConnectionManager
 {
 public:
@@ -18,7 +25,7 @@ public:
 
     using TimePoint = Clock::time_point;
 
-    ConnectionManager() = default;
+    explicit ConnectionManager(const ConnectionConfig& config = {});
 
     // 获取当前连接状态
     ConnectionState state() const;
@@ -45,6 +52,7 @@ public:
     bool ready() const;
 
 private:
+    ConnectionConfig config_;
     // 当前连接状态
     ConnectionState state_{ConnectionState::DISCONNECTED};
 
@@ -54,11 +62,6 @@ private:
     // 最近一次有效遥测接收时间
     std::optional<TimePoint> last_rx_;
 
-    // 重连时间间隔
-    static constexpr std::chrono::milliseconds RECONNECT_INTERVAL{1000};
-
-    // 遥测超时时间
-    static constexpr std::chrono::milliseconds TELEMETRY_TIMEOUT{500};
 };
 
 #endif

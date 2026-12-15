@@ -1,4 +1,18 @@
 #include "connection_manager.hpp"
+#include <stdexcept>
+
+ConnectionManager::ConnectionManager(const ConnectionConfig& config) : config_(config)
+{
+    if (config_.reconnect_interval.count() <= 0)
+    {
+        throw std::invalid_argument("Reconnect interval must be positive");
+    }
+
+    if (config_.telemetry_timeout.count() <= 0)
+    {
+        throw std::invalid_argument("Telemetry timeout must be positive");
+    }
+}
 
 ConnectionState ConnectionManager::state() const
 {
@@ -28,7 +42,7 @@ void ConnectionManager::on_disconnected(TimePoint now)
 
     last_rx_.reset();
 
-    next_connect_ = now + RECONNECT_INTERVAL;
+    next_connect_ = now + config_.reconnect_interval;
 }
 
 void ConnectionManager::on_telemetry(TimePoint now, bool motor_fault)
@@ -70,7 +84,7 @@ void ConnectionManager::update(TimePoint now)
     }
 
     // 判断遥测是否超时
-    if (now - last_rx_.value() >= TELEMETRY_TIMEOUT)
+    if (now - last_rx_.value() >= config_.telemetry_timeout)
     {
         state_ = ConnectionState::CONNECTED_NOT_READY;
     }
