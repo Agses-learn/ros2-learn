@@ -12,6 +12,7 @@
 #include "telemetry_parser.hpp"
 #include "connection_manager.hpp"
 #include "command_gate.hpp"
+#include "protocol.hpp"
 
 #include <geometry_msgs/msg/twist.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -60,6 +61,21 @@ public:
 private:
     using Clock = std::chrono::steady_clock;
     using TimePoint = Clock::time_point;
+
+    // 处理一帧有效遥测
+    void handle_sample(const Sample& sample,
+                    TimePoint now);
+
+    // 将遥测数据转换为 ROS 2 消息
+    void publish_sample(const Sample& sample);
+
+    // 串口连接管理
+    bool connect();
+
+    void disconnect(const std::string& error);
+
+    // 控制指令发送
+    bool send_command(double vx, double wz);
 
     // 初始化定时器
     void setup_timers();

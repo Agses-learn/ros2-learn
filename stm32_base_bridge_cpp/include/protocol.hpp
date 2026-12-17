@@ -33,4 +33,9 @@ int16_t read_i16_le(const uint8_t* data);
 int32_t read_i32_le(const uint8_t* data);
 uint16_t crc16(const uint8_t* data, std::size_t length);
 
+inline constexpr uint8_t IMU_VALID{0x02};
+inline constexpr uint8_t COMMAND_ACTIVE{0x04};
+inline constexpr uint8_t MOTOR_FAULT{0x08};
+inline constexpr uint8_t ODOM_VALID{0x10};
+
 #endif

@@ -369,21 +369,75 @@ void BridgeNode::poll()
 {
     const auto now = Clock::now();
 
-    // 更新通信状态
+    // 1. 检查串口连接状态
+    if (!serial_.is_open())
+    {
+        if (connection_.should_connect(now))
+        {
+            connect();
+        }
+
+        return;
+    }
+
+    // 2. 检查遥测是否超时
     connection_.update(now);
 
-    // 通信未就绪时清除历史指令
     if (!connection_.ready())
     {
         gate_.clear();
     }
 
-    // TODO D39:
-    // 1. 串口连接及自动重连
-    // 2. 读取串口数据
-    // 3. 解析遥测数据
-    // 4. 发布 Odom 和 IMU
-    // 5. 定时发送速度指令
+    // 3. 读取串口数据
+    std::vector<uint8_t> data;
+
+    if (!serial_.read(data))
+    {
+        disconnect("Serial read failed");
+
+        return;
+    }
+
+    // 4. 解析并处理遥测
+    const auto samples = parser_.feed(data);
+
+    for (const auto& sample : samples)
+    {
+        handle_sample(sample, Clock::now());
+    }
+
+    // 5. 检查控制指令发送周期
+    const auto tx_now = Clock::now();
+
+    const std::chrono::duration<double>
+        command_period(
+            1.0 / config_.command_rate
+        );
+
+    if (last_tx_.has_value() &&
+        tx_now - last_tx_.value() < command_period)
+    {
+        return;
+    }
+
+    // 6. 获取当前有效速度指令
+    connection_.update(tx_now);
+
+    const auto cmd = gate_.output(
+        tx_now,
+        connection_.ready()
+    );
+
+    // 7. 编码并发送速度指令
+    if (!send_command(cmd.vx, cmd.wz))
+    {
+        disconnect("Serial write failed");
+
+        return;
+    }
+
+    // 8. 更新发送时间
+    last_tx_ = Clock::now();
 }
 
 void BridgeNode::publish_diagnostics()
@@ -417,4 +471,303 @@ void BridgeNode::publish_diagnostics()
     msg.status.push_back(status);
 
     diagnostics_pub_->publish(msg);
+}
+
+bool BridgeNode::connect()
+{
+    if(!serial_.open_port(config_.port))
+    {
+        disconnect("Failed to open serial port");
+        return false;
+    }
+
+    gate_.clear();
+    parser_.clear_buffer();
+    last_rx.reset();
+    last_stamp_.reset();
+    last_seq_.reset();
+    last_tx_.reset();
+
+    flags_ = 0;
+
+    if (!serial_.flush_input())
+    {
+        disconnect("Failed to flush serial input");
+        return false;
+    }
+
+    if (!send_command(0.0, 0.0))
+    {
+        disconnect("Failed to send initial zero command");
+
+        return false;
+    }
+
+    last_tx_ = Clock::now();
+    connection_.on_connected();
+
+    RCLCPP_INFO(get_logger(), "Serial connected: %s, waiting for telemetry", config_.port.c_str());
+
+    return true;
+}
+
+void BridgeNode::disconnect(const std::string& error)
+{
+    last_error_ = error;
+    ++serial_errors_;
+
+    gate_.clear();
+    last_rx_.reset();
+    last_tx_.reset();
+    last_stamp_.reset();
+    last_seq_.reset();
+
+    flags_ = 0;
+
+    parser_.clear_buffer();
+    serial_.close_port();
+    connection_.on_disconnected(Clock::now());
+
+    RCLCPP_WARN(get_logger(), "Serial unavailable: %s", last_error_.c_str());
+}
+
+bool BridgeNode::send_command(double vx, double wz)
+{
+    if (!serial_.is_open())
+    {
+        return false;
+    }
+
+    const auto frame = encode_command(seq_, vx, wz);
+
+    if (!serial_.write(frame))
+    {
+        return false;
+    }
+
+    seq_ = static_cast<uint16_t>(seq_ + 1);
+
+    return true;
+}
+
+void BridgeNode::handle_sample(const Sample& sample, TimePoint now)
+{
+    // 1. 检查 MCU 时间戳
+    if (last_stamp_.has_value())
+    {
+        const uint32_t dt = static_cast<uint32_t>(sample.timestamp_ms - last_stamp_.value());
+
+        // 重复时间戳，跳过当前遥测帧
+        if (dt == 0)
+        {
+            return;
+        }
+
+        // 时间戳异常后退，按 MCU 重启处理
+        if (dt > 0x7FFFFFFFu)
+        {
+            gate_.clear();
+
+            ++restarts_;
+
+            last_seq_.reset();
+
+            RCLCPP_WARN(get_logger(), "MCU restart detected");
+        }
+    }
+
+    // 2. 检查遥测序列号
+    if (last_seq_.has_value())
+    {
+        const uint16_t gap = static_cast<uint16_t>(sample.sequence - last_seq_.value());
+
+        if (gap > 1 && gap < 0x8000u)
+        {
+            sequence_gaps_ += gap - 1;
+        }
+    }
+
+    // 3. 更新最新遥测状态
+    last_stamp_ = sample.timestamp_ms;
+    last_seq_ = sample.sequence;
+    last_rx_ = now;
+    flags_ = sample.flags;
+    ++received_frames_;
+
+    last_error_.clear();
+
+    // 4. 检查电机故障
+    const bool motor_fault = (flags_ & MOTOR_FAULT) != 0;
+
+    if (motor_fault)
+    {
+        gate_.clear();
+    }
+
+    // 5. 更新通信状态机
+    connection_.on_telemetry(now, motor_fault);
+
+    // 6. 发布 ROS 2 遥测消息
+    publish_sample(sample);
+}
+
+void BridgeNode::publish_sample(
+    const Sample& sample)
+{
+    // 1. 获取统一的 ROS 时间戳
+    const auto stamp = get_clock()->now();
+
+    // 2. 发布 Odometry
+    if ((sample.flags & ODOM_VALID) != 0)
+    {
+        nav_msgs::msg::Odometry odom;
+
+        // 时间戳及坐标系
+        odom.header.stamp = stamp;
+
+        odom.header.frame_id =
+            config_.odom_frame;
+
+        odom.child_frame_id =
+            config_.base_frame;
+
+        // 位置
+        odom.pose.pose.position.x = sample.x;
+
+        odom.pose.pose.position.y = sample.y;
+
+        odom.pose.pose.position.z = 0.0;
+
+        // Yaw 转换为四元数
+        const double half_yaw =
+            sample.yaw * 0.5;
+
+        odom.pose.pose.orientation.x = 0.0;
+
+        odom.pose.pose.orientation.y = 0.0;
+
+        odom.pose.pose.orientation.z =
+            std::sin(half_yaw);
+
+        odom.pose.pose.orientation.w =
+            std::cos(half_yaw);
+
+        // 线速度
+        odom.twist.twist.linear.x =
+            sample.vx;
+
+        odom.twist.twist.linear.y =
+            sample.vy;
+
+        // 角速度
+        odom.twist.twist.angular.z =
+            sample.wz;
+
+        // 初始化协方差矩阵
+        odom.pose.covariance.fill(0.0);
+
+        odom.twist.covariance.fill(0.0);
+
+        // 对角线默认设置较大方差
+        for (int i = 0; i < 6; ++i)
+        {
+            const int index = i * 7;
+
+            odom.pose.covariance[index] = 1e6;
+
+            odom.twist.covariance[index] = 1e6;
+        }
+
+        // 有效位姿的方差
+        odom.pose.covariance[0] = 0.1;
+
+        odom.pose.covariance[7] = 0.1;
+
+        odom.pose.covariance[35] = 0.2;
+
+        // 有效速度的方差
+        odom.twist.covariance[0] =
+            config_.odom_vx_variance;
+
+        odom.twist.covariance[7] =
+            config_.odom_vy_variance;
+
+        odom.twist.covariance[35] =
+            config_.odom_wz_variance;
+
+        // 发布里程计
+        odom_pub_->publish(odom);
+    }
+
+    // 3. 发布 IMU
+    if ((sample.flags & IMU_VALID) != 0)
+    {
+        sensor_msgs::msg::Imu imu;
+
+        // 时间戳及坐标系
+        imu.header.stamp = stamp;
+
+        imu.header.frame_id =
+            config_.imu_frame;
+
+        // 不提供姿态估计
+        imu.orientation.w = 1.0;
+
+        imu.orientation_covariance.fill(0.0);
+
+        imu.orientation_covariance[0] = -1.0;
+
+        // 三轴角速度
+        imu.angular_velocity.x =
+            sample.gyro[0];
+
+        imu.angular_velocity.y =
+            sample.gyro[1];
+
+        imu.angular_velocity.z =
+            sample.gyro[2];
+
+        // 三轴线加速度
+        imu.linear_acceleration.x =
+            sample.accel[0];
+
+        imu.linear_acceleration.y =
+            sample.accel[1];
+
+        imu.linear_acceleration.z =
+            sample.accel[2];
+
+        // 初始化协方差矩阵
+        imu.angular_velocity_covariance.fill(0.0);
+
+        imu.linear_acceleration_covariance.fill(0.0);
+
+        // 设置对角线方差
+        for (int i = 0; i < 3; ++i)
+        {
+            const int index = i * 4;
+
+            imu.angular_velocity_covariance[index] =
+                config_.gyro_variance;
+
+            imu.linear_acceleration_covariance[index] =
+                config_.accel_variance;
+        }
+
+        // 发布 IMU
+        imu_pub_->publish(imu);
+
+        // 4. 发布 IMU 温度
+        sensor_msgs::msg::Temperature temperature;
+
+        temperature.header = imu.header;
+
+        temperature.temperature =
+            sample.temperature;
+
+        // 温度方差未知
+        temperature.variance = 0.0;
+
+        temperature_pub_->publish(temperature);
+    }
 }

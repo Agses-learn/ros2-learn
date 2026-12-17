@@ -28,19 +28,10 @@ public:
     explicit CommandGate(const CommandGateConfig& config = {});
 
     // 接收新的速度指令
-    bool accept(
-        double linear,
-        double angular,
-        TimePoint now,
-        bool ready,
-        const std::array<double, 4>& unsupported = {}
-    );
+    bool accept(double linear, double angular, TimePoint now, bool ready, const std::array<double, 4>& unsupported = {});
 
     // 获取当前有效速度指令
-    VelocityCommand output(
-        TimePoint now,
-        bool ready
-    );
+    VelocityCommand output(TimePoint now, bool ready);
 
     // 清除历史速度指令
     void clear();
