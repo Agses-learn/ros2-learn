@@ -6,13 +6,13 @@
 #include <functional>
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <limits>
+#include <diagnostic_msgs/msg/key_value.hpp>
 
 // ====================================
 // 1. 节点构造函数
 // ====================================
 
-BridgeNode::BridgeNode()
-    : rclcpp::Node("stm32_base_bridge")
+BridgeNode::BridgeNode() : rclcpp::Node("stm32_base_bridge")
 {
     // 读取 ROS 2 参数
     load_parameters();
@@ -54,6 +54,28 @@ BridgeNode::BridgeNode()
         config_.max_linear,
         config_.max_angular
     );
+}
+
+BridgeNode::~BridgeNode()
+{
+    // 清除历史速度指令
+    gate_.clear();
+
+    // 尝试发送最后一帧零速度
+    if (serial_.is_open())
+    {
+        try
+        {
+            send_command(0.0, 0.0);
+        }
+        catch (...)
+        {
+            // 析构阶段不允许异常向外传播
+        }
+    }
+
+    // 无论零速度是否发送成功，都关闭串口
+    serial_.close_port();
 }
 
 // ====================================
@@ -442,9 +464,19 @@ void BridgeNode::poll()
 
 void BridgeNode::publish_diagnostics()
 {
+    const auto now = Clock::now();
+
+    // 更新通信健康状态
+    connection_.update(now);
+
+    if (!connection_.ready())
+    {
+        gate_.clear();
+    }
+
+    // 1. 创建诊断消息
     diagnostic_msgs::msg::DiagnosticArray msg;
 
-    // 使用 ROS 时间作为消息时间戳
     msg.header.stamp = get_clock()->now();
 
     diagnostic_msgs::msg::DiagnosticStatus status;
@@ -453,21 +485,85 @@ void BridgeNode::publish_diagnostics()
 
     status.hardware_id = config_.port;
 
-    if (connection_.ready())
-    {
-        status.level =
-            diagnostic_msgs::msg::DiagnosticStatus::OK;
+    // 2. 判断状态标志
+    const bool connected = serial_.is_open();
 
-        status.message = "Telemetry healthy";
-    }
-    else
+    const bool motor_fault = (flags_ & MOTOR_FAULT) != 0;
+
+    const bool command_active = (flags_ & COMMAND_ACTIVE) != 0;
+
+    const bool odom_valid = (flags_ & ODOM_VALID) != 0;
+
+    const bool imu_valid = (flags_ & IMU_VALID) != 0;
+
+    // 3. 判断诊断等级
+    if (!connected || !connection_.ready())
     {
-        status.level =
-            diagnostic_msgs::msg::DiagnosticStatus::ERROR;
+        status.level = diagnostic_msgs::msg::DiagnosticStatus::ERROR;
 
         status.message = "STM32 communication not ready";
     }
+    else if (!odom_valid || !imu_valid)
+    {
+        status.level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
 
+        status.message = "Incomplete sensor data";
+    }
+    else
+    {
+        status.level = diagnostic_msgs::msg::DiagnosticStatus::OK;
+
+        status.message = "Telemetry healthy";
+    }
+
+    // 4. 计算遥测数据年龄
+    double telemetry_age = -1.0;
+
+    if (last_rx_.has_value())
+    {
+        telemetry_age = std::chrono::duration<double>(now - last_rx_.value()).count();
+    }
+
+    // 5. 定义诊断字段添加函数
+    auto add_value = [&status](const std::string& key, const std::string& value)
+    {
+        diagnostic_msgs::msg::KeyValue item;
+
+        item.key = key;
+
+        item.value = value;
+
+        status.values.push_back(item);
+    };
+
+    // 6. 添加诊断统计信息
+    add_value("connected", connected ? "true" : "false");
+
+    add_value("telemetry_age_s", std::to_string(telemetry_age));
+
+    add_value("frames", std::to_string(received_frames_));
+
+    add_value("crc_errors", std::to_string(parser_.crc_errors()));
+
+    add_value("format_errors", std::to_string(parser_.format_errors()));
+
+    add_value("sequence_gaps", std::to_string(sequence_gaps_));
+
+    add_value("mcu_restarts", std::to_string(restarts_));
+
+    add_value("serial_errors", std::to_string(serial_errors_));
+
+    add_value("command_active", command_active ? "true" : "false");
+
+    add_value("motor_fault", motor_fault ? "true" : "false");
+
+    add_value("odom_valid", odom_valid ? "true" : "false");
+
+    add_value("imu_valid", imu_valid ? "true" : "false");
+
+    add_value("last_error", last_error_);
+
+    // 7. 发布诊断消息
     msg.status.push_back(status);
 
     diagnostics_pub_->publish(msg);

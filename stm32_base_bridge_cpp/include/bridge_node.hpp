@@ -58,6 +58,8 @@ class BridgeNode : public rclcpp::Node
 public:
     BridgeNode();
 
+    ~BridgeNode() override;
+
 private:
     using Clock = std::chrono::steady_clock;
     using TimePoint = Clock::time_point;
